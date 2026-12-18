@@ -1116,10 +1116,14 @@
         </div>
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.6rem;">
           <input type="url" id="master-teacher-gas-url" oninput="onMasterGasInput(this.value)" placeholder="https://script.google.com/macros/s/.../exec" style="flex: 1; min-width: 260px; padding: 0.65rem 0.85rem; border-radius: 8px; background: rgba(5, 11, 20, 0.85); border: 1px solid rgba(255, 255, 255, 0.15); color: #fff; font-family: var(--font-mono); font-size: 0.8rem; outline: none;">
+          <button id="btn-test-master-gas" onclick="testMasterGasConnection()" style="padding: 0.65rem 1rem; border-radius: 8px; background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.45); color: #38bdf8; font-size: 0.82rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap;">
+            <i class="fa-solid fa-plug-circle-check"></i> ทดสอบการเชื่อมต่อ
+          </button>
           <button onclick="saveMasterTeacherGas()" class="btn-launch" style="padding: 0.65rem 1.2rem; flex: none; font-size: 0.82rem; cursor: pointer;">
             <i class="fa-solid fa-floppy-disk"></i> บันทึก URL กลาง
           </button>
         </div>
+        <div id="master-gas-test-status" style="display: none; margin-bottom: 0.65rem; padding: 0.6rem 0.85rem; border-radius: 8px; font-size: 0.78rem; line-height: 1.5;"></div>
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; font-size: 0.75rem; color: var(--text-muted);">
           <span>💡 <strong>กรอกลิงก์เดียว:</strong> นำ Web App URL กลางมาใส่ที่นี่ ลิงก์แจกนักเรียนทุกหน่วย (Units 1-7) ด้านล่างจะผูก <code>?gas=...</code> ให้อัตโนมัติ</span>
           <div style="display: flex; gap: 0.5rem; align-items: center;">
@@ -1398,6 +1402,75 @@
       syncGasToAllStorageKeys(gasUrl);
       renderTeacherShareLinks();
       showTeacherToast('✓ บันทึก URL กลางเรียบร้อย และอัปเดตลิงก์ทุกหน่วย (Units 1-7) แล้ว');
+    }
+
+    async function testMasterGasConnection() {
+      const inputEl = document.getElementById('master-teacher-gas-url');
+      const btn = document.getElementById('btn-test-master-gas');
+      const statusBox = document.getElementById('master-gas-test-status');
+      const url = inputEl ? inputEl.value.trim() : '';
+
+      const setStatus = (type, html) => {
+        if (!statusBox) return;
+        const styles = {
+          loading: 'background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);color:#7dd3fc;',
+          ok: 'background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.45);color:#34d399;',
+          warn: 'background:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.45);color:#fbbf24;',
+          err: 'background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.45);color:#f87171;'
+        };
+        statusBox.setAttribute('style', 'display:block;margin-bottom:0.65rem;padding:0.6rem 0.85rem;border-radius:8px;font-size:0.78rem;line-height:1.5;' + styles[type]);
+        statusBox.innerHTML = html;
+      };
+
+      if (!url) {
+        setStatus('warn', '<i class="fa-solid fa-triangle-exclamation"></i> กรุณาวางลิงก์ Google Apps Script Web App URL ก่อนกดทดสอบ');
+        if (inputEl) inputEl.focus();
+        return;
+      }
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec(\?.*)?$/i.test(url)) {
+        setStatus('warn', '<i class="fa-solid fa-triangle-exclamation"></i> รูปแบบ URL ไม่ถูกต้อง — ต้องขึ้นต้นด้วย <code>https://script.google.com/macros/s/</code> และลงท้ายด้วย <code>/exec</code> (ไม่ใช่ <code>/dev</code>)');
+        return;
+      }
+
+      const origHtml = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังทดสอบ...';
+      }
+      setStatus('loading', '<i class="fa-solid fa-spinner fa-spin"></i> กำลังส่งสัญญาณทดสอบไปยัง Google Apps Script...');
+
+      const t0 = performance.now();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const res = await fetch(url, { method: 'GET', redirect: 'follow', signal: controller.signal });
+        clearTimeout(timer);
+        const ms = Math.round(performance.now() - t0);
+        const text = await res.text();
+        let data = null;
+        try { data = JSON.parse(text); } catch (e) {}
+
+        if (res.ok && data && (data.status === 'online' || data.status === 'success' || data.message)) {
+          setStatus('ok', `<i class="fa-solid fa-circle-check"></i> <strong>เชื่อมต่อ Google Sheet สำเร็จ!</strong> (${ms} ms)<br><span style="opacity:0.9;">${data.message || 'Apps Script Online & Ready'}</span>`);
+          showTeacherToast('✓ เชื่อมต่อ Google Sheet สำเร็จ!');
+        } else if (res.ok) {
+          setStatus('warn', `<i class="fa-solid fa-triangle-exclamation"></i> ได้รับการตอบกลับ (${ms} ms) แต่ไม่ใช่ JSON จากสคริปต์ — กรุณาตรวจสอบว่าตั้งค่า Deploy เป็น <strong>Who has access: ทุกคน (Anyone)</strong>`);
+        } else {
+          setStatus('err', `<i class="fa-solid fa-circle-xmark"></i> เชื่อมต่อไม่สำเร็จ (HTTP ${res.status}) — กรุณาตรวจสอบการ Deploy เว็บแอป`);
+        }
+      } catch (err) {
+        clearTimeout(timer);
+        if (err && err.name === 'AbortError') {
+          setStatus('err', '<i class="fa-solid fa-clock"></i> หมดเวลาการเชื่อมต่อ (Timeout 12 วินาที) — กรุณาตรวจสอบอินเทอร์เน็ตหรือ URL');
+        } else {
+          setStatus('err', '<i class="fa-solid fa-circle-xmark"></i> <strong>เชื่อมต่อไม่สำเร็จ</strong> — กรุณาตรวจสอบว่า:<br>1) URL ถูกต้องลงท้ายด้วย <code>/exec</code><br>2) ตั้งค่า Deploy เป็น <strong>Who has access: ทุกคน (Anyone)</strong><br>3) อุปกรณ์เชื่อมต่ออินเทอร์เน็ตอยู่');
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
+      }
     }
 
     function resetAntiCheatHistory() {

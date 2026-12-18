@@ -1369,12 +1369,17 @@
         </div>
       </div>
 
+      <div id="gas-test-status" style="display:none; margin-top:0.75rem; padding:0.6rem 0.85rem; border-radius:8px; font-size:0.78rem; line-height:1.5;"></div>
+
       <div style="display:flex; gap:0.5rem; justify-content:flex-end; flex-wrap:wrap; margin-top:1.25rem;">
         <button class="btn btn-outline" onclick="resetUnit2AntiCheat()" style="color:#f87171; border-color:rgba(239,68,68,0.4);">
           <i class="fa-solid fa-rotate-left"></i> ล้างประวัติส่งซ้ำ (หน่วยที่ 2)
         </button>
         <button class="btn btn-outline" onclick="copyCodeGs()">
           <i class="fa-solid fa-copy"></i> คัดลอกโค้ด Code.gs
+        </button>
+        <button id="btn-test-gas" class="btn btn-outline" onclick="testGasConnection()" style="color:#38bdf8; border-color:rgba(56,189,248,0.45);">
+          <i class="fa-solid fa-plug-circle-check"></i> ทดสอบการเชื่อมต่อ
         </button>
         <button class="btn btn-outline" onclick="closeModal('modal-gas')">
           ปิดหน้าต่าง
@@ -2920,6 +2925,75 @@
       localStorage.setItem('elec_power_master_gas_url', url);
       updateStudentSharePreview(url);
       showToast('✓ บันทึก Google Apps Script URL เรียบร้อยแล้ว (กดคัดลอกลิงก์ให้นักเรียนได้ทันที)');
+    }
+
+    async function testGasConnection() {
+      const inputEl = document.getElementById('gas-url-input');
+      const btn = document.getElementById('btn-test-gas');
+      const statusBox = document.getElementById('gas-test-status');
+      const url = inputEl ? inputEl.value.trim() : '';
+
+      const setStatus = (type, html) => {
+        if (!statusBox) return;
+        const styles = {
+          loading: 'background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);color:#7dd3fc;',
+          ok: 'background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.45);color:#34d399;',
+          warn: 'background:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.45);color:#fbbf24;',
+          err: 'background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.45);color:#f87171;'
+        };
+        statusBox.setAttribute('style', 'display:block;margin-top:0.75rem;padding:0.6rem 0.85rem;border-radius:8px;font-size:0.78rem;line-height:1.5;' + styles[type]);
+        statusBox.innerHTML = html;
+      };
+
+      if (!url) {
+        setStatus('warn', '<i class="fa-solid fa-triangle-exclamation"></i> กรุณาวางลิงก์ Google Apps Script Web App URL ก่อนกดทดสอบ');
+        if (inputEl) inputEl.focus();
+        return;
+      }
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec(\?.*)?$/i.test(url)) {
+        setStatus('warn', '<i class="fa-solid fa-triangle-exclamation"></i> รูปแบบ URL ไม่ถูกต้อง — ต้องขึ้นต้นด้วย <code>https://script.google.com/macros/s/</code> และลงท้ายด้วย <code>/exec</code>');
+        return;
+      }
+
+      const origHtml = btn ? btn.innerHTML : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังทดสอบ...';
+      }
+      setStatus('loading', '<i class="fa-solid fa-spinner fa-spin"></i> กำลังทดสอบการเชื่อมต่อ Google Apps Script...');
+
+      const t0 = performance.now();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const res = await fetch(url, { method: 'GET', redirect: 'follow', signal: controller.signal });
+        clearTimeout(timer);
+        const ms = Math.round(performance.now() - t0);
+        const text = await res.text();
+        let data = null;
+        try { data = JSON.parse(text); } catch (e) {}
+
+        if (res.ok && data && (data.status === 'online' || data.status === 'success' || data.message)) {
+          setStatus('ok', `<i class="fa-solid fa-circle-check"></i> <strong>เชื่อมต่อ Google Sheet สำเร็จ!</strong> (${ms} ms)<br><span style="opacity:0.9;">${data.message || 'Apps Script Online & Ready'}</span>`);
+          showToast('✓ เชื่อมต่อ Google Sheet สำเร็จ!');
+        } else if (res.ok) {
+          setStatus('warn', `<i class="fa-solid fa-triangle-exclamation"></i> ได้รับการตอบกลับ (${ms} ms) แต่ไม่ใช่ JSON — กรุณาตรวจสอบว่าตั้งค่า Deploy เป็น <strong>ทุกคน (Anyone)</strong>`);
+        } else {
+          setStatus('err', `<i class="fa-solid fa-circle-xmark"></i> เชื่อมต่อไม่สำเร็จ (HTTP ${res.status}) — กรุณาตรวจสอบการ Deploy เว็บแอป`);
+        }
+      } catch (err) {
+        clearTimeout(timer);
+        if (err && err.name === 'AbortError') {
+          setStatus('err', '<i class="fa-solid fa-clock"></i> หมดเวลาการเชื่อมต่อ (Timeout 12 วินาที) — กรุณาตรวจสอบอินเทอร์เน็ตหรือ URL');
+        } else {
+          setStatus('err', '<i class="fa-solid fa-circle-xmark"></i> <strong>เชื่อมต่อไม่สำเร็จ</strong> — กรุณาตรวจสอบว่า URL ลงท้ายด้วย <code>/exec</code> และตั้งค่า Deploy เป็น <strong>ทุกคน (Anyone)</strong>');
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.innerHTML = origHtml;
+        }
+      }
     }
 
     function copyCodeGs() {
